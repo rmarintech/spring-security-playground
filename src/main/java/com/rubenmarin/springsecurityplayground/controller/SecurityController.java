@@ -1,5 +1,6 @@
 package com.rubenmarin.springsecurityplayground.controller;
 
+import com.rubenmarin.springsecurityplayground.service.AdminService;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -14,6 +15,12 @@ import java.util.List;
 @RequestMapping("/api")
 public class SecurityController {
 
+    private AdminService adminService;
+
+    public SecurityController(AdminService adminService) {
+        this.adminService = adminService;
+    }
+
     @GetMapping("/public")
     public String getPublicEndpoint() {
         return "Public endpoint";
@@ -26,7 +33,7 @@ public class SecurityController {
 
     @GetMapping("/admin")
     public String getAdminEndpoint() {
-        return "Admin endpoint";
+        return adminService.getAdminInformation();
     }
 
     @GetMapping("/profile")
@@ -41,7 +48,13 @@ public class SecurityController {
         List<String> authorities = authentication.getAuthorities().stream().map(auth -> auth.getAuthority()).toList();
         boolean authenticated = authentication.isAuthenticated();
 
-        return new ProfileDTO(username, authorities, authenticated);
+        String adminInfo ="";
+
+        if (authentication.getAuthorities().stream().anyMatch(auth ->auth.getAuthority().equals("ROLE_ADMIN"))) {
+            adminInfo = adminService.getAdminInformation();
+        }
+
+        return new ProfileDTO(username, authorities, authenticated, adminInfo);
     }
 
     @GetMapping("/profile2")
