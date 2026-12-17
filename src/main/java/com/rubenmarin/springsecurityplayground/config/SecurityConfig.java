@@ -27,8 +27,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/admin").hasRole("ADMIN")
                         .requestMatchers("/api/private").hasAnyRole("ADMIN","USER")
                         .requestMatchers("/api/profile").hasAnyRole("ADMIN","USER")
-                        .requestMatchers("/api/profile2").hasAnyRole("ADMIN","USER")
-                        .anyRequest().denyAll()
+                        .anyRequest().authenticated() /*denyAll()*/
                 )
                 .httpBasic(Customizer.withDefaults())
                 .build();

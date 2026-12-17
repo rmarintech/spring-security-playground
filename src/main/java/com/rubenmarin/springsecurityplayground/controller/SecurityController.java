@@ -5,9 +5,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.parameters.P;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
@@ -60,5 +58,11 @@ public class SecurityController {
     @GetMapping("/profile2")
     public String getProfile2Endpoint(Authentication authentication) {
         return authentication.getName();
+    }
+
+
+    @GetMapping("/userinfo/{username}")
+    public String getUserInfo(@PathVariable String username) {
+        return adminService.getUserInformation(username);
     }
 }
