@@ -19,17 +19,17 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-
-
         return http
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/public").permitAll()
-                        .anyRequest().authenticated()
+                        .requestMatchers("/api/admin").hasRole("ADMIN")
+                        .requestMatchers("/api/private").hasAnyRole("ADMIN","USER")
+                        .requestMatchers("/api/profile").hasAnyRole("ADMIN","USER")
+                        .anyRequest().denyAll()
                 )
                 .httpBasic(Customizer.withDefaults())
                 .build();
     }
-
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -38,7 +38,7 @@ public class SecurityConfig {
 
 
     @Bean
-    public UserDetailsService userDetailsService(            PasswordEncoder passwordEncoder) {
+    public UserDetailsService userDetailsService(PasswordEncoder passwordEncoder) {
 
         UserDetails user = User.builder()
                 .username("user")
