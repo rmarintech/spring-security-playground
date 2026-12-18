@@ -1,13 +1,13 @@
 package com.rubenmarin.springsecurityplayground.controller;
 
 import com.rubenmarin.springsecurityplayground.service.AdminService;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpSession;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.parameters.P;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
@@ -15,7 +15,7 @@ import java.util.List;
 @RequestMapping("/api")
 public class SecurityController {
 
-    private AdminService adminService;
+    private final AdminService adminService;
 
     public SecurityController(AdminService adminService) {
         this.adminService = adminService;
