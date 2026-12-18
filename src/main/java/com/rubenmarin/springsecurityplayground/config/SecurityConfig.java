@@ -41,6 +41,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/admin").hasRole("ADMIN")
                         .requestMatchers("/api/private").hasAnyRole("ADMIN", "USER")
                         .requestMatchers("/api/profile").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers("/api/internal").hasRole("SERVICE")
                         .anyRequest().authenticated() /*denyAll()*/
                 )
 

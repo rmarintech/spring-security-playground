@@ -68,4 +68,8 @@ public class SecurityController {
         return adminService.getUserInformation(username);
     }
 
+    @GetMapping("/internal")
+    public String internalEndpoint() {
+        return "Internal service information";
+    }
 }

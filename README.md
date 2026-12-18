@@ -1,10 +1,17 @@
-# Spring Security Playground
+# 🔐 Spring Security Playground
+
+![Java 21](https://img.shields.io/badge/Java-21-E76F00?style=flat-square&logo=openjdk&logoColor=white)
+![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4-6DB33F?style=flat-square&logo=springboot&logoColor=white)
+![Spring Security 7](https://img.shields.io/badge/Spring%20Security-7-6DB33F?style=flat-square&logo=springsecurity&logoColor=white)
+![Keycloak](https://img.shields.io/badge/Keycloak-IAM-4D4D4D?style=flat-square&logo=keycloak&logoColor=white)
+![OAuth 2.0](https://img.shields.io/badge/OAuth%202.0-OIDC-2563EB?style=flat-square)
+![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
 
 Proyecto práctico para profundizar en la seguridad de aplicaciones backend desarrolladas con **Java, Spring Boot y Spring Security**, desde los mecanismos básicos de autenticación hasta la integración con un servidor de autorización externo mediante OAuth 2.0 y OpenID Connect (OIDC).
 
-El proyecto se ha desarrollado de forma incremental, manteniendo en el historial de Git las distintas etapas de aprendizaje. La configuración actual utiliza **Keycloak como servidor de autorización** y **Spring Boot como OAuth2 Resource Server**.
+El proyecto se ha desarrollado de forma incremental, manteniendo en el historial de Git las distintas etapas de aprendizaje. La configuración actual utiliza **Keycloak como servidor de autorización** y **Spring Boot como OAuth2 Resource Server**. Se han implementado y probado dos flujos de OAuth 2.0: **Authorization Code con PKCE**, para el acceso de usuarios, y **Client Credentials**, para la comunicación máquina a máquina (M2M).
 
-## Tecnologías
+## 🛠️ Tecnologías
 
 - Java 21
 - Spring Boot 4
@@ -18,7 +25,7 @@ El proyecto se ha desarrollado de forma incremental, manteniendo en el historial
 - Docker Compose
 - Postman
 
-## Evolución del proyecto
+## 📚 Evolución del proyecto
 
 ### 1. Autenticación y autorización con Spring Security
 
@@ -76,7 +83,7 @@ Se creó un endpoint `/api/token` protegido mediante HTTP Basic para emitir JWT 
 
 Esta implementación se ha sustituido por Keycloak en la versión actual. El código de aquella etapa permanece accesible en el historial de Git y se conservan los tests de JWT.
 
-### 4. OAuth 2.0 y OpenID Connect con Keycloak
+### 4. OAuth 2.0 y OpenID Connect con Keycloak: Authorization Code + PKCE
 
 Se ha integrado Keycloak como proveedor externo de identidad y servidor de autorización, trabajando los siguientes conceptos:
 
@@ -111,7 +118,28 @@ Se ha trabajado:
 - Mantenimiento de las reglas de autorización por roles y a nivel de método.
 - Eliminación del emisor de JWT propio, del endpoint `/api/token` y de los usuarios en memoria.
 
-## Arquitectura actual
+### 6. Comunicación entre microservicios: Client Credentials Flow
+
+Se ha ampliado el laboratorio para simular la comunicación de un microservicio (`order-service`) con la API protegida, utilizando Postman como cliente técnico. No se ha implementado todavía un segundo microservicio Java.
+
+- Configuración de un cliente confidencial en Keycloak y autenticación mediante `client_id` y `client_secret`.
+- Habilitación de una cuenta de servicio (Service Account) sin intervención de usuarios humanos.
+- Obtención de un Access Token mediante `grant_type=client_credentials` y autenticación HTTP Basic del cliente ante Keycloak.
+- Identificación de la cuenta de servicio mediante `sub`, `azp`, `client_id` y `preferred_username`.
+- Configuración de un Audience Mapper específico para `order-service`.
+- Creación del rol de realm `SERVICE` y asignación a la cuenta de servicio.
+- Reutilización del `JwtDecoder` y del conversor de roles existente, sin introducir una segunda cadena de filtros.
+- Implementación del endpoint `/api/internal`, protegido mediante `hasRole("SERVICE")`.
+- Separación de los permisos de usuarios humanos (`USER`, `ADMIN`) y cuentas de servicio (`SERVICE`).
+- Comprobación de respuestas `401` cuando el token no está destinado a la API y `403` cuando carece del rol requerido.
+
+## 🏗️ Arquitectura actual
+
+Keycloak actúa como Authorization Server en ambos casos. Spring Boot recibe y valida los Access Tokens y aplica las mismas reglas de seguridad independientemente del flujo utilizado para obtenerlos.
+
+### 👤 Caso 1. Acceso de usuarios: Authorization Code + PKCE
+
+Un usuario (`admin` o `user`) se autentica en Keycloak mediante el cliente público `playground-client`. El cliente obtiene un Authorization Code y lo intercambia por los tokens, presentando el `code_verifier` correspondiente al `code_challenge` enviado al iniciar el flujo.
 
 ```mermaid
 sequenceDiagram
@@ -135,7 +163,49 @@ sequenceDiagram
 
 El cliente obtiene los tokens de Keycloak. La API recibe únicamente el Access Token y lo valida localmente utilizando las claves públicas del emisor. No necesita enviar el token a Keycloak en cada petición para verificarlo.
 
-### Tipos de token
+### 🤖 Caso 2. Acceso entre servicios: Client Credentials
+
+El cliente confidencial `order-service` se autentica directamente ante Keycloak con sus propias credenciales. El Access Token representa a su cuenta de servicio, no a un usuario humano. No hay navegador, redirect URI, Authorization Code ni PKCE.
+
+```mermaid
+sequenceDiagram
+    participant C as order-service (simulado con Postman)
+    participant K as Keycloak (Authorization Server)
+    participant R as Spring Boot (Resource Server)
+
+    C->>K: POST /token + Basic Auth del cliente
+    Note over C,K: grant_type=client_credentials
+    Note over K: Autenticación del cliente y roles de Service Account
+    K-->>C: Access Token (aud: playground-api, rol: SERVICE)
+    C->>R: GET /api/internal + Bearer Access Token
+    R->>K: Discovery y JWKS (cuando sea necesario)
+    K-->>R: Metadatos y claves públicas
+    Note over R: Validación JWT y comprobación de ROLE_SERVICE
+    R-->>C: 200 OK
+```
+
+En este flujo, cuando el Access Token caduca, el cliente puede solicitar otro utilizando sus credenciales. En la configuración del laboratorio no se emiten Refresh Tokens ni ID Tokens para `order-service`.
+
+### ⚖️ Comparación de los dos flujos
+
+| Característica | Authorization Code + PKCE | Client Credentials |
+| --- | --- | --- |
+| Caso de uso | Acceso en nombre de un usuario | Acceso en nombre de una aplicación (M2M) |
+| Cliente | `playground-client` | `order-service` |
+| Tipo de cliente | Público | Confidencial |
+| Autenticación | Login del usuario en Keycloak | Client ID y Client Secret |
+| Navegador y redirect URI | Sí | No |
+| Authorization Code y PKCE | Sí | No |
+| Access Token | Sí | Sí |
+| Refresh Token | Sí, en el laboratorio | No, en el laboratorio |
+| ID Token | Sí, con el scope `openid` | No |
+| Audience de la API | `playground-api` | `playground-api` |
+| Principal de Spring Security | `admin` o `user` | `service-account-order-service` |
+| Roles de aplicación | `ADMIN`, `USER` | `SERVICE` |
+
+Ambos flujos comparten el mismo issuer, el mecanismo de firma y validación JWT y la conversión de roles en authorities. La diferencia es la identidad en cuyo nombre se solicita el token y los permisos que se le asignan.
+
+### 🎟️ Tipos de token
 
 | Token | Finalidad | Destinatario o uso |
 | --- | --- | --- |
@@ -143,7 +213,7 @@ El cliente obtiene los tokens de Keycloak. La API recibe únicamente el Access T
 | Refresh Token | Obtener nuevos Access Tokens sin repetir el login, mientras siga siendo válido | Endpoint de tokens de Keycloak |
 | ID Token | Proporcionar al cliente información sobre la identidad autenticada | OAuth2/OIDC Client |
 
-## Puesta en marcha
+## 🚀 Puesta en marcha
 
 ### Requisitos
 
@@ -175,7 +245,7 @@ Si se arranca con una instancia nueva y sin datos del realm, es necesario realiz
 
 #### Realm y usuarios
 
-Crear un realm llamado `playground` y los roles de realm `USER` y `ADMIN`.
+Crear un realm llamado `playground` y los roles de realm `USER`, `ADMIN` y `SERVICE`. Los dos primeros se asignan a usuarios humanos y el tercero a la cuenta de servicio.
 
 | Usuario | Contraseña de laboratorio | Rol de realm |
 | --- | --- | --- |
@@ -184,7 +254,7 @@ Crear un realm llamado `playground` y los roles de realm `USER` y `ADMIN`.
 
 Asignar a cada usuario su rol correspondiente y establecer la contraseña como no temporal. Estos usuarios pertenecen al realm `playground`, no al realm de administración `master`.
 
-#### Cliente OAuth2/OIDC
+#### Cliente público: `playground-client` (Authorization Code + PKCE)
 
 Crear un cliente OpenID Connect con la siguiente configuración:
 
@@ -195,14 +265,46 @@ Crear un cliente OpenID Connect con la siguiente configuración:
 | Standard flow | ON |
 | Direct access grants | OFF |
 | Implicit flow | OFF |
+| Service account roles | OFF |
 | PKCE | S256 |
 | Valid redirect URIs | URL de callback exacta que utilice Postman |
 
 Para el laboratorio con Postman puede utilizarse `https://oauth.pstmn.io/v1/browser-callback` o `https://oauth.pstmn.io/v1/callback`, según la configuración del cliente. Registrar únicamente la URL que corresponda al flujo utilizado.
 
-#### Audience Mapper
+#### Cliente confidencial: `order-service` (Client Credentials)
 
-En **Clients → playground-client → Client scopes → playground-client-dedicated**, añadir un mapper de tipo `Audience`:
+Crear otro cliente OpenID Connect en el mismo realm:
+
+| Parámetro | Valor |
+| --- | --- |
+| Client ID | `order-service` |
+| Client authentication | ON (cliente confidencial) |
+| Authorization | OFF |
+| Standard flow | OFF |
+| Direct access grants | OFF |
+| Implicit flow | OFF |
+| Service account roles | ON |
+| Device Authorization Grant / CIBA | OFF |
+| Valid redirect URIs | Vacío |
+
+En la pestaña **Credentials**, obtener el Client Secret generado por Keycloak. Mantenerlo fuera del código, del README y del repositorio.
+
+En **Clients → order-service → Service account roles → Assign role**, seleccionar los roles de realm y asignar `SERVICE` a la cuenta de servicio. No asignarle `USER` ni `ADMIN`.
+
+| Identidad | Tipo | Rol de aplicación |
+| --- | --- | --- |
+| `user` | Usuario humano | `USER` |
+| `admin` | Usuario humano | `ADMIN` |
+| `service-account-order-service` | Cuenta de servicio | `SERVICE` |
+
+#### Audience Mapper para ambos clientes
+
+En cada uno de los clientes, acceder a **Client scopes → scope dedicado → Mappers** y añadir un mapper de tipo `Audience`:
+
+- `playground-client` → `playground-client-dedicated`.
+- `order-service` → `order-service-dedicated`.
+
+Utilizar la siguiente configuración en ambos mappers:
 
 | Parámetro | Valor |
 | --- | --- |
@@ -212,7 +314,9 @@ En **Clients → playground-client → Client scopes → playground-client-dedic
 | Add to access token | ON |
 | Add to ID token | OFF |
 
-El Access Token deberá incluir `playground-api` en su claim `aud`. El ID Token seguirá destinado a `playground-client`.
+Los Access Tokens de ambos clientes deberán incluir `playground-api` en su claim `aud`, además de otras audiences que pueda añadir Keycloak (por ejemplo, `account`). El ID Token emitido en el flujo de usuarios seguirá destinado a `playground-client`.
+
+Tras modificar un mapper o asignar roles, es necesario solicitar un Access Token nuevo: los tokens emitidos anteriormente no cambian. La ausencia de `playground-api` provoca un `401` en nuestra API, aunque el token proceda del realm correcto.
 
 ### 4. Configurar Spring Boot
 
@@ -240,7 +344,9 @@ mvn spring-boot:run
 
 API: <http://localhost:8080>
 
-## Obtener un Access Token con Postman
+## 🔑 Obtener un Access Token con Postman
+
+### 👤 Caso 1. Authorization Code + PKCE
 
 En la pestaña **Authorization**, seleccionar OAuth 2.0 y configurar un nuevo token:
 
@@ -263,6 +369,57 @@ Pulsar **Get New Access Token**, iniciar sesión con un usuario del realm `playg
 
 Si Keycloak reutiliza una sesión existente, añadir `prompt=login` a la petición de autorización para forzar una nueva autenticación y poder cambiar de usuario.
 
+### 🤖 Caso 2. Client Credentials
+
+Crear una petición independiente en Postman para simular `order-service`:
+
+```http
+POST http://localhost:8081/realms/playground/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+```
+
+En la pestaña **Authorization**, seleccionar **Basic Auth**:
+
+| Parámetro | Valor |
+| --- | --- |
+| Username | `order-service` |
+| Password | Client Secret de `order-service` |
+
+Aquí HTTP Basic se utiliza para autenticar al cliente ante Keycloak, no para autenticar a un usuario en Spring Boot.
+
+En **Body → x-www-form-urlencoded**, añadir:
+
+| Key | Value |
+| --- | --- |
+| `grant_type` | `client_credentials` |
+
+No enviar el cuerpo como JSON ni como `form-data`. En el laboratorio, una petición correcta devuelve `200 OK` con una respuesta similar a la siguiente:
+
+```json
+{
+  "access_token": "<access_token>",
+  "expires_in": 300,
+  "refresh_expires_in": 0,
+  "token_type": "Bearer",
+  "scope": "profile email"
+}
+```
+
+Copiar únicamente el valor de `access_token` en **Authorization → Bearer Token** de una petición a la API:
+
+```http
+GET http://localhost:8080/api/internal
+Authorization: Bearer <access_token>
+```
+
+Respuesta esperada con un token vigente, audience correcta y rol `SERVICE`:
+
+```text
+Internal service information
+```
+
+Los Access Tokens del laboratorio tienen una duración de 300 segundos. Si un token caduca, volver a solicitarlo mediante el flujo que corresponda. El antiguo endpoint `POST /api/token` de Spring Boot ya no está disponible para emitir tokens.
+
 ### Endpoints de Keycloak
 
 | Endpoint | URL relativa al realm `/realms/playground` |
@@ -272,20 +429,42 @@ Si Keycloak reutiliza una sesión existente, añadir `prompt=login` a la petici�
 | Token | `/protocol/openid-connect/token` |
 | JWKS | `/protocol/openid-connect/certs` |
 
-## API REST y autorización
+## 🛡️ API REST y autorización
 
-| Método | Endpoint | Acceso sin token | Usuario `USER` | Usuario `ADMIN` |
-| --- | --- | --- | --- | --- |
-| GET | `/api/public` | 200 | 200 | 200 |
-| GET | `/api/private` | 401 | 200 | 200 |
-| GET | `/api/profile` | 401 | 200 | 200 |
-| GET | `/api/admin` | 401 | 403 | 200 |
-| GET | `/api/userinfo/user` | 401 | 200 | 200 |
-| GET | `/api/userinfo/admin` | 401 | 403 | 200 |
+| Método | Endpoint | Sin token | `USER` | `ADMIN` | `SERVICE` |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/public` | 200 | 200 | 200 | 200 |
+| GET | `/api/private` | 401 | 200 | 200 | 403 |
+| GET | `/api/profile` | 401 | 200 | 200 | 403 |
+| GET | `/api/admin` | 401 | 403 | 200 | 403 |
+| GET | `/api/userinfo/user` | 401 | 200 | 200 | 403 |
+| GET | `/api/userinfo/admin` | 401 | 403 | 200 | 403 |
+| GET | `/api/internal` | 401 | 403 | 403 | 200 |
 
-La tabla describe el comportamiento esperado con tokens válidos y las restricciones por rol e identidad. Durante el laboratorio se comprobó el acceso a `/api/profile` con ambos usuarios y, con el usuario `user`, la denegación de `/api/admin` y `/api/userinfo/admin`, así como el acceso permitido a `/api/userinfo/user`.
+La tabla muestra el comportamiento esperado para estas identidades, con tokens válidos y roles no solapados. No implica que todas las combinaciones se hayan ejecutado manualmente; los resultados confirmados se detallan en la sección **Tests**.
 
-### Ejemplo de petición
+### Endpoint protegido para servicios
+
+Se ha añadido en `SecurityController`:
+
+```java
+@GetMapping("/api/internal")
+public String internalEndpoint() {
+    return "Internal service information";
+}
+```
+
+En `SecurityConfig`, antes de la regla genérica `anyRequest()`:
+
+```java
+.requestMatchers("/api/internal").hasRole("SERVICE")
+```
+
+La autorización de este endpoint depende del rol `SERVICE`, no del grant type en sí. Por tanto, ni `ADMIN` ni `USER` conceden este acceso por sí solos. El aislamiento del laboratorio se consigue asignando `SERVICE` únicamente a la cuenta de servicio. No se está validando expresamente el grant type ni el identificador `azp` en esa regla.
+
+La regla de `userinfo` sigue siendo la autorización a nivel de método descrita en la evolución del proyecto; para reforzar en producción el aislamiento completo de las rutas de usuarios, convendría exigir también `USER` o `ADMIN` cuando corresponda.
+
+### Ejemplo de petición con un usuario
 
 ```http
 GET /api/profile HTTP/1.1
@@ -312,7 +491,9 @@ Ejemplo de respuesta con el usuario `admin`:
 
 El usuario `user` recibe `ROLE_USER` en lugar de `ROLE_ADMIN` y no obtiene la información confidencial del administrador.
 
-## Conversión de claims de Keycloak
+## 🔄 Conversión de claims de Keycloak
+
+### 👤 Caso 1. Access Token de un usuario
 
 Ejemplo simplificado del payload de un Access Token (sin datos sensibles ni firma):
 
@@ -329,6 +510,26 @@ Ejemplo simplificado del payload de un Access Token (sin datos sensibles ni firm
 }
 ```
 
+### 🤖 Caso 2. Access Token de una cuenta de servicio
+
+```json
+{
+  "iss": "http://localhost:8081/realms/playground",
+  "aud": ["playground-api", "account"],
+  "azp": "order-service",
+  "client_id": "order-service",
+  "preferred_username": "service-account-order-service",
+  "realm_access": {
+    "roles": ["SERVICE"]
+  },
+  "scope": "profile email"
+}
+```
+
+En ambos ejemplos se han omitido claims y roles predeterminados que no son necesarios para explicar el ejercicio. El claim `sub` identifica de forma estable al usuario o a la cuenta de servicio en el realm; `azp` identifica al cliente que ha obtenido el token y `aud` a sus destinatarios previstos. No son conceptos equivalentes.
+
+### Conversor común
+
 Spring Security no convierte automáticamente los roles anidados de Keycloak en authorities `ROLE_*`. Para resolverlo se ha implementado un `JwtAuthenticationConverter` personalizado que:
 
 1. Obtiene el claim `realm_access`.
@@ -336,11 +537,11 @@ Spring Security no convierte automáticamente los roles anidados de Keycloak en 
 3. Convierte cada rol en una `SimpleGrantedAuthority` con el prefijo `ROLE_`.
 4. Establece `preferred_username` como claim del principal.
 
-De esta forma, `ADMIN` se convierte en `ROLE_ADMIN`, compatible con `hasRole("ADMIN")` y `@PreAuthorize("hasRole('ADMIN')")`.
+De esta forma, `ADMIN`, `USER` y `SERVICE` se convierten en `ROLE_ADMIN`, `ROLE_USER` y `ROLE_SERVICE`, respectivamente. Son compatibles con `hasRole(...)` y con las anotaciones `@PreAuthorize`. El mismo conversor funciona con los tokens de ambos flujos, sin necesidad de implementar un conversor adicional para cuentas de servicio.
 
 La implementación actual convierte los roles del realm. No incorpora los scopes como authorities `SCOPE_*` ni los roles específicos de otros clientes (`resource_access`).
 
-## Tests
+## 🧪 Tests
 
 Ejecutar los tests:
 
@@ -355,28 +556,60 @@ Se conservan los tests de JWT desarrollados durante las etapas anteriores para p
 - Rechazo de un JWT expirado.
 - Rechazo de un JWT cuyo payload se ha manipulado sin regenerar la firma.
 
-La integración con Keycloak y las reglas de acceso descritas se han comprobado manualmente mediante Postman. Los tests automatizados existentes han pasado tras la migración a Keycloak.
+### ✅ Pruebas manuales con Postman
 
-## Consideraciones de seguridad
+**Authorization Code + PKCE**
+
+| Prueba | Resultado comprobado |
+| --- | --- |
+| `/api/profile` con token válido de Keycloak antes de adaptar el conversor de roles | 403 con restricción de roles; 200 con `authenticated()` |
+| `/api/profile` con `admin` tras adaptar el conversor | 200, `ROLE_ADMIN` e información confidencial |
+| `/api/profile` con `user` | 200, `ROLE_USER` sin información confidencial |
+| `/api/admin` con `user` | 403 |
+| `/api/userinfo/admin` con `user` | 403 |
+| `/api/userinfo/user` con `user` | 200 |
+
+**Client Credentials**
+
+| Prueba | Resultado comprobado |
+| --- | --- |
+| Obtención del token con credenciales de `order-service` | 200 |
+| `/api/profile` con token de `order-service` sin la audience `playground-api` | 401 |
+| `/api/profile` tras añadir la audience, sin roles de usuario | 403 |
+| `/api/internal` con `order-service` y `ROLE_SERVICE` | 200, `Internal service information` |
+| `/api/internal` con `admin` | 403 |
+| `/api/internal` con `user` | 403 |
+| `/api/internal` sin token | 401 |
+
+Las pruebas permiten distinguir entre un token rechazado durante la autenticación (`401`) y un token válido que no concede el permiso necesario (`403`). También confirman la separación de permisos en `/api/internal`.
+
+Los tests automatizados existentes pasaron tras la migración inicial a Keycloak. Las comprobaciones de Client Credentials de esta ampliación son manuales; queda pendiente confirmar la nueva ejecución de `mvn clean test` e incorporar tests de integración automatizados que cubran ambos flujos.
+
+## ⚠️ Consideraciones de seguridad
 
 Este repositorio es un laboratorio de aprendizaje, no una configuración lista para producción.
 
 - Keycloak se ejecuta en modo de desarrollo y utiliza HTTP local.
 - Las contraseñas de ejemplo son exclusivamente para pruebas locales.
-- No se deben versionar secretos reales, claves privadas ni tokens completos.
+- No se deben versionar secretos reales, claves privadas ni tokens completos. El Client Secret de `order-service` se debe proteger y rotar si se expone; en producción debe gestionarse mediante un almacén de secretos.
+- Los Bearer Tokens conceden acceso a quien los posee mientras sean válidos. Utilizar HTTPS fuera del entorno local y evitar registrarlos en logs o compartirlos.
+- En Client Credentials, el servicio debe solicitar tokens con sus propias credenciales, reutilizarlos mientras sean válidos y renovarlos antes de caducar; no necesita iniciar sesión como un usuario.
+- En producción, utilizar roles o scopes específicos de cada API y operación, limitar las audiences y aplicar el mínimo privilegio a las cuentas de servicio. El rol de realm `SERVICE` es una simplificación didáctica.
 - Un JWT firmado no está necesariamente cifrado: su payload puede decodificarse sin verificar la firma.
 - La API no utiliza sesiones HTTP para conservar el estado de autenticación. La sesión de SSO de Keycloak es independiente.
 - CSRF se desactiva en el Resource Server porque el ejercicio utiliza Bearer Tokens enviados explícitamente en la cabecera HTTP, no credenciales de autenticación enviadas automáticamente mediante cookies.
 - Para identificar usuarios de forma persistente en producción, es preferible utilizar el par `iss` y `sub` en lugar de un username modificable.
 - La autorización de producción debería seguir el principio de mínimo privilegio y denegar por defecto rutas no previstas.
 
-## Próximos pasos
+## 🗺️ Próximos pasos
 
-- Client Credentials Flow para la comunicación máquina a máquina entre microservicios.
-- Configuración y autorización mediante client roles y service accounts.
-- Combinación de roles y scopes en el conversor de authorities.
-- Tests de integración automatizados con Keycloak.
+- Implementar un segundo microservicio Java que obtenga y reutilice Access Tokens mediante Spring Security OAuth2 Client y Client Credentials, y consuma `/api/internal` sin intervención de Postman.
+- Practicar la autorización mediante client roles (`resource_access`) y permisos específicos por microservicio, además de los roles de realm ya utilizados.
+- Combinar roles y scopes en el conversor de authorities.
+- Revisar las rutas y aplicar una política explícita de denegación por defecto y separación de permisos entre usuarios y servicios.
+- Automatizar las pruebas de integración de ambos flujos con Keycloak.
+- Facilitar la reproducción del laboratorio mediante una exportación del realm sin secretos reales.
 
-## Autor
+## 👨‍💻 Autor
 
 **Rubén Marín** — [rmarintech](https://github.com/rmarintech)
