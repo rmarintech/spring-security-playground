@@ -1,6 +1,8 @@
 package com.rubenmarin.springsecurityplayground.controller;
 
 import com.rubenmarin.springsecurityplayground.service.AdminService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -65,4 +67,5 @@ public class SecurityController {
     public String getUserInfo(@PathVariable String username) {
         return adminService.getUserInformation(username);
     }
+
 }
