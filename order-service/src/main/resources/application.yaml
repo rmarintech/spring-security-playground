@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: order-service
+
+  config:
+    import: optional:file:./secrets.yaml
+
+  security:
+    oauth2:
+      client:
+        registration:
+          order-service:
+            provider: keycloak
+            client-id: order-service
+            client-secret: ${ORDER_SERVICE_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+            client-authentication-method: client_secret_basic
+
+        provider:
+          keycloak:
+            issuer-uri: http://localhost:8081/realms/playground
+
+server:
+  port: 8082
