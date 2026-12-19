@@ -9,7 +9,7 @@
 
 Proyecto práctico para profundizar en la seguridad de aplicaciones backend desarrolladas con **Java, Spring Boot y Spring Security**, desde los mecanismos básicos de autenticación hasta la integración con un servidor de autorización externo mediante OAuth 2.0 y OpenID Connect (OIDC).
 
-El proyecto se ha desarrollado de forma incremental, manteniendo en el historial de Git las distintas etapas de aprendizaje. La configuración actual utiliza **Keycloak como servidor de autorización** y **Spring Boot como OAuth2 Resource Server**. Se han implementado y probado dos flujos de OAuth 2.0: **Authorization Code con PKCE**, para el acceso de usuarios, y **Client Credentials**, para la comunicación máquina a máquina (M2M).
+El proyecto se ha desarrollado de forma incremental, manteniendo en el historial de Git las distintas etapas de aprendizaje. La configuración actual utiliza **Keycloak como servidor de autorización** y dos aplicaciones Spring Boot independientes: `spring-security-playground` como **OAuth2 Resource Server** y `order-service` como **OAuth2 Client y Resource Server simultáneamente**. Se han implementado y probado dos flujos de OAuth 2.0: **Authorization Code con PKCE**, para el acceso de usuarios, y **Client Credentials**, para la comunicación máquina a máquina (M2M).
 
 ## 🛠️ Tecnologías
 
@@ -17,6 +17,8 @@ El proyecto se ha desarrollado de forma incremental, manteniendo en el historial
 - Spring Boot 4
 - Spring Security 7
 - Spring Security OAuth2 Resource Server
+- Spring Security OAuth2 Client
+- RestClient y `OAuth2ClientHttpRequestInterceptor`
 - Keycloak
 - OAuth 2.0 y OpenID Connect (OIDC)
 - JWT, RSA y JWKS
@@ -120,7 +122,7 @@ Se ha trabajado:
 
 ### 6. Comunicación entre microservicios: Client Credentials Flow
 
-Se ha ampliado el laboratorio para simular la comunicación de un microservicio (`order-service`) con la API protegida, utilizando Postman como cliente técnico. No se ha implementado todavía un segundo microservicio Java.
+En una primera etapa se simuló la comunicación de un microservicio (`order-service`) con la API protegida utilizando Postman como cliente técnico. Posteriormente se implementó el microservicio Java real, conservando las pruebas manuales como referencia.
 
 - Configuración de un cliente confidencial en Keycloak y autenticación mediante `client_id` y `client_secret`.
 - Habilitación de una cuenta de servicio (Service Account) sin intervención de usuarios humanos.
@@ -133,9 +135,56 @@ Se ha ampliado el laboratorio para simular la comunicación de un microservicio 
 - Separación de los permisos de usuarios humanos (`USER`, `ADMIN`) y cuentas de servicio (`SERVICE`).
 - Comprobación de respuestas `401` cuando el token no está destinado a la API y `403` cuando carece del rol requerido.
 
+### 7. Comunicación M2M automatizada con Spring Security OAuth2 Client
+
+Se ha creado `order-service` como una segunda aplicación Spring Boot dentro del mismo repositorio Git, con su propio `pom.xml` y puerto `8082`. No se ha convertido el repositorio en un proyecto Maven multimódulo.
+
+- Configuración de `ClientRegistration` mediante YAML y descubrimiento de los endpoints de Keycloak mediante `issuer-uri`.
+- Gestión del Client Secret mediante un fichero `secrets.yaml` local, excluido del repositorio con `.gitignore`.
+- Configuración de `AuthorizedClientServiceOAuth2AuthorizedClientManager` y de un `OAuth2AuthorizedClientProvider` para Client Credentials.
+- Obtención automática del token, almacenamiento en `OAuth2AuthorizedClientService` y reutilización mientras sea válido.
+- Obtención bajo demanda de un nuevo Access Token cuando el anterior se acerca a su expiración, sin necesidad de Refresh Token.
+- Prueba experimental de renovación con una duración de 90 segundos y un margen de seguridad de 60 segundos; restauración posterior a 300 segundos.
+- Primera llamada mediante `RestClient` y `setBearerAuth()`; posterior automatización con `OAuth2ClientHttpRequestInterceptor`.
+- Selección del registro OAuth2 y del principal mediante atributos de la petición saliente, usando una identidad estable de servicio.
+- Separación de responsabilidades entre configuración OAuth2, configuración HTTP, cliente dedicado y controlador REST.
+- Sustitución del `ApplicationRunner` experimental (`TokenRunner`) por una llamada bajo demanda desde `/api/orders/internal`.
+
+### 8. Microservicio como OAuth2 Client y Resource Server
+
+Se ha protegido también la API de entrada de `order-service`, que durante la fase experimental permitía temporalmente el acceso anónimo al endpoint de prueba.
+
+- Incorporación de OAuth2 Resource Server a `order-service`, manteniendo OAuth2 Client.
+- Configuración de un mismo issuer de confianza y audiences diferentes para ambas APIs: `order-api` y `playground-api`.
+- Validación del JWT entrante, configuración stateless y reutilización del conversor de roles de Keycloak.
+- Configuración del Audience Mapper `order-api-audience` en el cliente público `playground-client`, que es el cliente que solicita los tokens de usuario.
+- Comprobación de que un token sin la audience requerida recibe `401`, aunque se haya emitido en el realm correcto.
+- Comprobación del acceso a `order-service` con un token de usuario válido y de la comunicación saliente con un token distinto que representa a la cuenta de servicio.
+
+El token entrante no se propaga al siguiente microservicio. El interceptor solicita o reutiliza un token propio de `order-service` mediante Client Credentials. La propagación del token original (Token Relay) queda como siguiente ejercicio.
+
 ## 🏗️ Arquitectura actual
 
-Keycloak actúa como Authorization Server en ambos casos. Spring Boot recibe y valida los Access Tokens y aplica las mismas reglas de seguridad independientemente del flujo utilizado para obtenerlos.
+Keycloak actúa como Authorization Server para los dos flujos. El laboratorio dispone de dos aplicaciones Spring Boot independientes:
+
+| Componente | Puerto | Responsabilidad | Audience entrante |
+| --- | --- | --- | --- |
+| Keycloak | 8081 | Authorization Server | — |
+| `spring-security-playground` | 8080 | OAuth2 Resource Server | `playground-api` |
+| `order-service` | 8082 | OAuth2 Client y Resource Server | `order-api` |
+
+```mermaid
+flowchart LR
+    U[Usuario / Postman] -->|Access Token de usuario| O[order-service :8082]
+    U -->|Access Token de usuario| R[spring-security-playground :8080]
+    U <-->|Authorization Code + PKCE| K[Keycloak :8081]
+    O <-->|Client Credentials| K
+    O -->|Access Token de servicio| R
+    K -.->|JWKS| O
+    K -.->|JWKS| R
+```
+
+La llamada directa del usuario a la API del puerto 8080 se conserva para practicar los permisos de usuario; la llamada desde `order-service` utiliza una identidad técnica independiente.
 
 ### 👤 Caso 1. Acceso de usuarios: Authorization Code + PKCE
 
@@ -169,7 +218,7 @@ El cliente confidencial `order-service` se autentica directamente ante Keycloak 
 
 ```mermaid
 sequenceDiagram
-    participant C as order-service (simulado con Postman)
+    participant C as order-service (OAuth2 Client)
     participant K as Keycloak (Authorization Server)
     participant R as Spring Boot (Resource Server)
 
@@ -184,7 +233,36 @@ sequenceDiagram
     R-->>C: 200 OK
 ```
 
-En este flujo, cuando el Access Token caduca, el cliente puede solicitar otro utilizando sus credenciales. En la configuración del laboratorio no se emiten Refresh Tokens ni ID Tokens para `order-service`.
+En este flujo, cuando el Access Token caduca, el cliente puede solicitar otro utilizando sus credenciales. En la configuración del laboratorio no se emiten Refresh Tokens ni ID Tokens para `order-service`. La secuencia se probó inicialmente desde Postman; actualmente `OAuth2AuthorizedClientManager` y el interceptor de `RestClient` automatizan estas operaciones.
+
+### 🔗 Caso 3. Petición de usuario y comunicación M2M encadenada
+
+`order-service` valida el token del usuario antes de ejecutar la llamada al Resource Server. Para la petición saliente obtiene o reutiliza su propio token mediante Client Credentials.
+
+```mermaid
+sequenceDiagram
+    actor U as Usuario / Postman
+    participant K as Keycloak :8081
+    participant O as order-service :8082
+    participant R as Resource Server :8080
+    U->>K: Authorization Code + PKCE
+    K-->>U: Access Token de usuario (aud: order-api, playground-api)
+    U->>O: GET /api/orders/internal + Bearer token de usuario
+    Note over O: Valida firma, issuer, audience y expiracion
+    O->>O: OrderController / InternalApiClient / RestClient
+    alt No hay un token de servicio reutilizable
+        O->>K: POST /token (client_credentials)
+        K-->>O: Access Token de servicio (aud: playground-api, rol: SERVICE)
+    else Token de servicio reutilizable
+        Note over O: Recupera el token almacenado
+    end
+    O->>R: GET /api/internal + Bearer token de servicio
+    Note over R: Valida JWT y ROLE_SERVICE
+    R-->>O: 200 OK
+    O-->>U: Internal service information
+```
+
+Los dos Access Tokens tienen identidades y permisos distintos. El Resource Server final identifica a `service-account-order-service`, no al usuario que inició la petición. No se transmiten al Resource Server las credenciales de Keycloak del cliente técnico.
 
 ### ⚖️ Comparación de los dos flujos
 
@@ -199,7 +277,7 @@ En este flujo, cuando el Access Token caduca, el cliente puede solicitar otro ut
 | Access Token | Sí | Sí |
 | Refresh Token | Sí, en el laboratorio | No, en el laboratorio |
 | ID Token | Sí, con el scope `openid` | No |
-| Audience de la API | `playground-api` | `playground-api` |
+| Audiences de las APIs en el laboratorio | `playground-api`, `order-api` | `playground-api` |
 | Principal de Spring Security | `admin` o `user` | `service-account-order-service` |
 | Roles de aplicación | `ADMIN`, `USER` | `SERVICE` |
 
@@ -297,7 +375,7 @@ En **Clients → order-service → Service account roles → Assign role**, sele
 | `admin` | Usuario humano | `ADMIN` |
 | `service-account-order-service` | Cuenta de servicio | `SERVICE` |
 
-#### Audience Mapper para ambos clientes
+#### Audience Mappers y separación de destinatarios
 
 En cada uno de los clientes, acceder a **Client scopes → scope dedicado → Mappers** y añadir un mapper de tipo `Audience`:
 
@@ -316,7 +394,24 @@ Utilizar la siguiente configuración en ambos mappers:
 
 Los Access Tokens de ambos clientes deberán incluir `playground-api` en su claim `aud`, además de otras audiences que pueda añadir Keycloak (por ejemplo, `account`). El ID Token emitido en el flujo de usuarios seguirá destinado a `playground-client`.
 
-Tras modificar un mapper o asignar roles, es necesario solicitar un Access Token nuevo: los tokens emitidos anteriormente no cambian. La ausencia de `playground-api` provoca un `401` en nuestra API, aunque el token proceda del realm correcto.
+Añadir un segundo mapper de tipo `Audience` **solo en `playground-client-dedicated`**:
+
+| Parámetro | Valor |
+| --- | --- |
+| Name | `order-api-audience` |
+| Included Client Audience | Vacío |
+| Included Custom Audience | `order-api` |
+| Add to access token | ON |
+| Add to ID token | OFF |
+
+| Cliente que solicita el token | Mappers de audience | Destinatarios de aplicación |
+| --- | --- | --- |
+| `playground-client` | `playground-api-audience`, `order-api-audience` | Ambas APIs |
+| `order-service` | `playground-api-audience` | API del puerto 8080 |
+
+El mapper se configura en el cliente que solicita el token, no necesariamente en el servicio destinatario. Añadir `order-api` únicamente al scope dedicado de `order-service` modificaría los tokens de su cuenta de servicio, no los tokens de los usuarios obtenidos con `playground-client`.
+
+Tras modificar un mapper o asignar roles, es necesario solicitar un Access Token nuevo: los tokens emitidos anteriormente no cambian. La ausencia de la audience requerida provoca un `401` en el Resource Server correspondiente, aunque el token proceda del realm correcto. Mantener el Access Token Lifespan de `order-service` en 300 segundos para reproducir la configuración final.
 
 ### 4. Configurar Spring Boot
 
@@ -343,6 +438,94 @@ mvn spring-boot:run
 ```
 
 API: <http://localhost:8080>
+
+### 5. Configurar y arrancar `order-service`
+
+Estructura de los dos proyectos:
+
+```text
+spring-security-playground/
+├── src/                      # Resource Server (8080)
+├── pom.xml
+├── docker-compose.yml
+├── .gitignore
+├── README.md
+└── order-service/            # OAuth2 Client + Resource Server (8082)
+    ├── pom.xml
+    ├── secrets.yaml          # Local, excluido de Git
+    └── src/
+        └── main/
+            ├── java/com/rubenmarin/orderservice/
+            │   ├── OrderServiceApplication.java
+            │   ├── config/
+            │   │   ├── OAuth2ClientConfig.java
+            │   │   ├── RestClientConfig.java
+            │   │   └── SecurityConfig.java
+            │   ├── client/InternalApiClient.java
+            │   └── controller/OrderController.java
+            └── resources/application.yaml
+```
+
+`order-service/src/main/resources/application.yaml` combina las propiedades de cliente y servidor:
+
+```yaml
+spring:
+  application:
+    name: order-service
+  config:
+    import: optional:file:./secrets.yaml
+  security:
+    oauth2:
+      client:
+        registration:
+          order-service:
+            provider: keycloak
+            client-id: order-service
+            client-secret: ${ORDER_SERVICE_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+            client-authentication-method: client_secret_basic
+        provider:
+          keycloak:
+            issuer-uri: http://localhost:8081/realms/playground
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8081/realms/playground
+          audiences:
+            - order-api
+server:
+  port: 8082
+```
+
+Crear `order-service/secrets.yaml` con el Client Secret obtenido de Keycloak (sustituir el valor de ejemplo localmente):
+
+```yaml
+ORDER_SERVICE_CLIENT_SECRET: "REEMPLAZAR_POR_EL_SECRETO_LOCAL"
+```
+
+El fichero debe permanecer fuera de `src/main/resources` para no empaquetarlo dentro del JAR. El `.gitignore` de la raíz contiene:
+
+```gitignore
+/order-service/secrets.yaml
+```
+
+Comprobar desde la raíz:
+
+```bash
+git check-ignore order-service/secrets.yaml
+```
+
+También es posible proporcionar `ORDER_SERVICE_CLIENT_SECRET` como variable de entorno, sin crear el fichero. El import es opcional, pero el secreto es necesario para autenticar al cliente.
+
+Con Keycloak y la aplicación del puerto 8080 en ejecución, abrir otro terminal y arrancar el segundo proyecto:
+
+```bash
+cd order-service
+mvn spring-boot:run
+```
+
+El directorio de trabajo debe ser `order-service` para que la ruta relativa del secreto se resuelva correctamente. En IntelliJ, configurar dicho directorio en la configuración de ejecución.
+
+API de órdenes: <http://localhost:8082>
 
 ## 🔑 Obtener un Access Token con Postman
 
@@ -420,6 +603,23 @@ Internal service information
 
 Los Access Tokens del laboratorio tienen una duración de 300 segundos. Si un token caduca, volver a solicitarlo mediante el flujo que corresponda. El antiguo endpoint `POST /api/token` de Spring Boot ya no está disponible para emitir tokens.
 
+### 🔗 Caso 3. Acceder a ambos microservicios con un token de usuario
+
+Obtener un token de `admin` o `user` mediante el caso 1, después de configurar el mapper `order-api-audience`. Enviar únicamente ese Access Token a `order-service`:
+
+```http
+GET http://localhost:8082/api/orders/internal
+Authorization: Bearer <access_token_de_usuario>
+```
+
+Respuesta comprobada con un token válido de administrador:
+
+```text
+Internal service information
+```
+
+No se necesita enviar el Client Secret ni el Access Token de la cuenta de servicio desde Postman. `order-service` los gestiona internamente. Sin token, con un token caducado o sin `order-api` en `aud`, la petición se rechaza con `401`.
+
 ### Endpoints de Keycloak
 
 | Endpoint | URL relativa al realm `/realms/playground` |
@@ -430,6 +630,8 @@ Los Access Tokens del laboratorio tienen una duración de 300 segundos. Si un to
 | JWKS | `/protocol/openid-connect/certs` |
 
 ## 🛡️ API REST y autorización
+
+### Resource Server principal (`8080`)
 
 | Método | Endpoint | Sin token | `USER` | `ADMIN` | `SERVICE` |
 | --- | --- | --- | --- | --- | --- |
@@ -491,6 +693,88 @@ Ejemplo de respuesta con el usuario `admin`:
 
 El usuario `user` recibe `ROLE_USER` en lugar de `ROLE_ADMIN` y no obtiene la información confidencial del administrador.
 
+### API de `order-service` (`8082`)
+
+| Método | Endpoint | Sin token | Token sin `order-api` | Token de administrador válido |
+| --- | --- | --- | --- | --- |
+| GET | `/api/orders/internal` | 401 | 401 | 200 |
+
+Se ha verificado la validación del token entrante y la incorporación del conversor de roles. La política de autorización propuesta para este endpoint es `hasAnyRole("ADMIN", "USER")` en lugar de `authenticated()`. Las pruebas manuales de esta etapa confirman el acceso del administrador y los rechazos de autenticación; no se ha registrado una nueva comprobación específica de todos los roles en esta API.
+
+## ⚙️ Gestión automática de Access Tokens y comunicación HTTP
+
+### Componentes de `order-service`
+
+| Clase / componente | Responsabilidad |
+| --- | --- |
+| `OAuth2ClientConfig` | Configura el manager y el provider de Client Credentials. |
+| `ClientRegistrationRepository` | Proporciona la configuración OAuth2 del cliente. |
+| `OAuth2AuthorizedClientService` | Almacena y recupera los clientes autorizados con sus tokens (en memoria por defecto en este laboratorio). |
+| `OAuth2AuthorizedClientManager` | Coordina la obtención, reutilización y renovación bajo demanda. |
+| `RestClientConfig` | Configura el cliente HTTP y el interceptor OAuth2. |
+| `SecurityConfig` | Valida JWT entrantes y aplica las reglas de acceso. |
+| `InternalApiClient` | Encapsula la llamada al Resource Server del puerto 8080. |
+| `OrderController` | Expone el endpoint de entrada y delega en `InternalApiClient`. |
+
+El manager se configura con un provider de Client Credentials, independiente de la petición HTTP entrante:
+
+```java
+OAuth2AuthorizedClientProvider provider =
+        OAuth2AuthorizedClientProviderBuilder.builder()
+                .clientCredentials()
+                .build();
+
+AuthorizedClientServiceOAuth2AuthorizedClientManager manager =
+        new AuthorizedClientServiceOAuth2AuthorizedClientManager(
+                clientRegistrationRepository, authorizedClientService);
+manager.setAuthorizedClientProvider(provider);
+```
+
+En `RestClientConfig`, el interceptor automatiza la obtención del token y añade la cabecera `Authorization: Bearer`:
+
+```java
+OAuth2ClientHttpRequestInterceptor interceptor =
+        new OAuth2ClientHttpRequestInterceptor(authorizedClientManager);
+interceptor.setPrincipalResolver(new RequestAttributePrincipalResolver());
+
+return RestClient.builder()
+        .baseUrl("http://localhost:8080")
+        .requestInterceptor(interceptor)
+        .build();
+```
+
+El código de `InternalApiClient` no gestiona directamente los tokens:
+
+```java
+public String getInternalInformation() {
+    return restClient.get()
+            .uri("/api/internal")
+            .attributes(clientRegistrationId("order-service"))
+            .attributes(principal("order-service"))
+            .retrieve()
+            .body(String.class);
+}
+```
+
+Los métodos `clientRegistrationId` y `principal` se importan de `RequestAttributeClientRegistrationIdResolver` y `RequestAttributePrincipalResolver`, respectivamente. Identifican el registro OAuth2 y la identidad local a la que se asocia el token almacenado; no son cabeceras enviadas al Resource Server. El principal fijo permite reutilizar la identidad técnica incluso cuando diferentes usuarios acceden al controlador.
+
+### Ciclo de vida del token
+
+```mermaid
+flowchart TD
+    A[Peticion saliente mediante RestClient] --> B[Interceptor OAuth2]
+    B --> C[OAuth2AuthorizedClientManager]
+    C --> D{Token reutilizable?}
+    D -->|Si| E[Recuperar token almacenado]
+    D -->|No| F[Solicitar token a Keycloak]
+    F --> G[Almacenar nuevo token]
+    E --> H[Anadir Authorization Bearer]
+    G --> H
+    H --> I[Resource Server]
+```
+
+La renovación ocurre cuando se solicita autorización para una nueva petición, no mediante una tarea programada. El provider de Client Credentials utiliza un margen de seguridad de 60 segundos por defecto. Se comprobó experimentalmente con `TokenRunner` que un token válido se reutilizaba (`Same token: true`) y que, al reducir temporalmente su duración a 90 segundos y esperar 35 segundos, se obtenía otro (`Token renewed: true`). Después se restauraron los 300 segundos y se eliminó el runner temporal; no hay esperas artificiales en el flujo actual.
+
 ## 🔄 Conversión de claims de Keycloak
 
 ### 👤 Caso 1. Access Token de un usuario
@@ -500,7 +784,7 @@ Ejemplo simplificado del payload de un Access Token (sin datos sensibles ni firm
 ```json
 {
   "iss": "http://localhost:8081/realms/playground",
-  "aud": ["playground-api", "account"],
+  "aud": ["playground-api", "order-api", "account"],
   "azp": "playground-client",
   "preferred_username": "admin",
   "realm_access": {
@@ -537,17 +821,22 @@ Spring Security no convierte automáticamente los roles anidados de Keycloak en 
 3. Convierte cada rol en una `SimpleGrantedAuthority` con el prefijo `ROLE_`.
 4. Establece `preferred_username` como claim del principal.
 
-De esta forma, `ADMIN`, `USER` y `SERVICE` se convierten en `ROLE_ADMIN`, `ROLE_USER` y `ROLE_SERVICE`, respectivamente. Son compatibles con `hasRole(...)` y con las anotaciones `@PreAuthorize`. El mismo conversor funciona con los tokens de ambos flujos, sin necesidad de implementar un conversor adicional para cuentas de servicio.
+De esta forma, `ADMIN`, `USER` y `SERVICE` se convierten en `ROLE_ADMIN`, `ROLE_USER` y `ROLE_SERVICE`, respectivamente. Son compatibles con `hasRole(...)` y con las anotaciones `@PreAuthorize`. El mismo conversor funciona con los tokens de ambos flujos, sin necesidad de implementar un conversor adicional para cuentas de servicio. La lógica se ha reutilizado también en el `SecurityConfig` de `order-service`.
 
 La implementación actual convierte los roles del realm. No incorpora los scopes como authorities `SCOPE_*` ni los roles específicos de otros clientes (`resource_access`).
 
 ## 🧪 Tests
 
-Ejecutar los tests:
+Ejecutar los tests de los dos proyectos de forma independiente, desde la raíz del repositorio:
 
 ```bash
 mvn clean test
+cd order-service
+mvn clean test
+cd ..
 ```
+
+Para las pruebas manuales de integración, mantener Keycloak y ambas aplicaciones en ejecución, con el secreto local configurado.
 
 Se conservan los tests de JWT desarrollados durante las etapas anteriores para practicar la criptografía y la validación de tokens, incluyendo:
 
@@ -583,7 +872,23 @@ Se conservan los tests de JWT desarrollados durante las etapas anteriores para p
 
 Las pruebas permiten distinguir entre un token rechazado durante la autenticación (`401`) y un token válido que no concede el permiso necesario (`403`). También confirman la separación de permisos en `/api/internal`.
 
-Los tests automatizados existentes pasaron tras la migración inicial a Keycloak. Las comprobaciones de Client Credentials de esta ampliación son manuales; queda pendiente confirmar la nueva ejecución de `mvn clean test` e incorporar tests de integración automatizados que cubran ambos flujos.
+**Comunicación real entre microservicios y doble función de `order-service`**
+
+| Prueba | Resultado comprobado |
+| --- | --- |
+| Arranque de `order-service` con configuración OAuth2 y secreto local | Correcto |
+| Obtención del token mediante `OAuth2AuthorizedClientManager` | Correcto |
+| Llamada mediante `RestClient` y Bearer explícito | `Internal service information` |
+| Dos autorizaciones consecutivas con el mismo principal y token vigente | `Same token: true` |
+| Renovación bajo demanda en el ejercicio de 90 segundos | `Token renewed: true` |
+| Llamada mediante el interceptor, sin gestionar el token explícitamente | `Internal service information` |
+| Llamada bajo demanda después de eliminar `TokenRunner` | 200 |
+| `/api/orders/internal` sin token tras activar Resource Server | 401 |
+| `/api/orders/internal` con token sin `order-api` | 401 |
+| `/api/orders/internal` con nuevo token de administrador que incluye `order-api` | 200 |
+| `/api/orders/internal` con token caducado y después con uno nuevo, tras incorporar el conversor | 401 y posteriormente 200 |
+
+Los tests automatizados existentes pasaron tras la migración inicial a Keycloak. Las comprobaciones de las fases posteriores recogidas aquí son pruebas manuales y experimentos ejecutados desde Java; no se da por confirmada una ejecución automatizada reciente de ambas suites sin un resultado registrado. Queda pendiente incorporar tests de integración automatizados que cubran los dos flujos y la comunicación encadenada.
 
 ## ⚠️ Consideraciones de seguridad
 
@@ -596,14 +901,19 @@ Este repositorio es un laboratorio de aprendizaje, no una configuración lista p
 - En Client Credentials, el servicio debe solicitar tokens con sus propias credenciales, reutilizarlos mientras sean válidos y renovarlos antes de caducar; no necesita iniciar sesión como un usuario.
 - En producción, utilizar roles o scopes específicos de cada API y operación, limitar las audiences y aplicar el mínimo privilegio a las cuentas de servicio. El rol de realm `SERVICE` es una simplificación didáctica.
 - Un JWT firmado no está necesariamente cifrado: su payload puede decodificarse sin verificar la firma.
-- La API no utiliza sesiones HTTP para conservar el estado de autenticación. La sesión de SSO de Keycloak es independiente.
+- Ambas APIs utilizan configuración stateless para autenticar peticiones mediante JWT. La sesión de SSO de Keycloak y el almacenamiento local de tokens salientes por el cliente OAuth2 son mecanismos independientes de las sesiones HTTP entrantes.
+- El fichero local `secrets.yaml` está excluido de Git y del JAR, pero no está cifrado. Restringir el acceso al fichero y utilizar un gestor de secretos en producción.
+- El endpoint de `order-service` ya no permite acceso anónimo. La autenticación del usuario y la autorización de la llamada saliente son responsabilidades distintas; el servicio debe comprobar que el usuario puede ejecutar la operación antes de usar sus propias credenciales.
+- El interceptor OAuth2 debe utilizarse únicamente con destinos de confianza. No enviar el Bearer Token a URLs arbitrarias o proporcionadas por usuarios.
+- En el laboratorio los tokens de usuario incluyen dos audiences para facilitar los ejercicios. En producción, limitar los destinatarios al mínimo necesario y valorar tokens específicos por API.
 - CSRF se desactiva en el Resource Server porque el ejercicio utiliza Bearer Tokens enviados explícitamente en la cabecera HTTP, no credenciales de autenticación enviadas automáticamente mediante cookies.
 - Para identificar usuarios de forma persistente en producción, es preferible utilizar el par `iss` y `sub` en lugar de un username modificable.
 - La autorización de producción debería seguir el principio de mínimo privilegio y denegar por defecto rutas no previstas.
 
 ## 🗺️ Próximos pasos
 
-- Implementar un segundo microservicio Java que obtenga y reutilice Access Tokens mediante Spring Security OAuth2 Client y Client Credentials, y consuma `/api/internal` sin intervención de Postman.
+- Implementar **Token Relay** como alternativa a Client Credentials para propagar la identidad del usuario al siguiente microservicio cuando corresponda; comparar ambos mecanismos y sus requisitos de audience y autorización.
+- Confirmar la matriz completa de permisos en el endpoint de entrada de `order-service` y reforzar la autorización según el principio de mínimo privilegio.
 - Practicar la autorización mediante client roles (`resource_access`) y permisos específicos por microservicio, además de los roles de realm ya utilizados.
 - Combinar roles y scopes en el conversor de authorities.
 - Revisar las rutas y aplicar una política explícita de denegación por defecto y separación de permisos entre usuarios y servicios.
