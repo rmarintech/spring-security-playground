@@ -20,5 +20,11 @@ spring:
           keycloak:
             issuer-uri: http://localhost:8081/realms/playground
 
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8081/realms/playground
+          audiences:
+            - order-api
+
 server:
   port: 8082
